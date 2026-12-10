@@ -34,6 +34,7 @@ test("migrates existing columns and tasks with safe schema defaults", () => {
   assert.equal(migration.tasks.length, 1);
   assert.equal(migration.tasks[0].id, "task%2F1");
   assert.equal(migration.tasks[0].columnId, "todo");
+  assert.equal(migration.tasks[0].priority, "n0");
   assert.equal(migration.tasks[0].assigneeId, null);
   assert.deepEqual(migration.tasks[0].labels, []);
   assert.deepEqual(migration.tasks[0].checklist, []);

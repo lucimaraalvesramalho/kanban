@@ -1,7 +1,14 @@
 // Versão e constantes compartilhadas pelo modelo de dados do quadro.
 export const BOARD_SCHEMA_VERSION = 2;
 export const BOARD_ROLES = Object.freeze(["OWNER", "EDITOR", "VIEWER"]);
-export const TASK_PRIORITIES = Object.freeze(["baixa", "media", "alta"]);
+export const TASK_PRIORITIES = Object.freeze(["n0", "n1", "n2", "n3"]);
+export const LEGACY_TASK_PRIORITIES = Object.freeze(["baixa", "media", "alta"]);
+
+export function normalizeTaskPriority(priority) {
+  const legacyPriorities = { alta: "n0", media: "n1", baixa: "n3" };
+  if (TASK_PRIORITIES.includes(priority)) return priority;
+  return legacyPriorities[priority] || "n2";
+}
 export const STORY_POINT_VALUES = Object.freeze([1, 2, 3, 5, 8, 13]);
 
 export function isValidLegacyState(value) {
@@ -22,7 +29,7 @@ export function isValidLegacyState(value) {
         typeof card.title === "string" &&
         card.title.trim().length > 0 &&
         typeof card.description === "string" &&
-        TASK_PRIORITIES.includes(card.priority) &&
+        (TASK_PRIORITIES.includes(card.priority) || LEGACY_TASK_PRIORITIES.includes(card.priority)) &&
         typeof card.dueDate === "string"
       )
     )
@@ -81,7 +88,7 @@ export function buildBoardMigration(uid, legacyState) {
         position,
         title: card.title,
         description: card.description,
-        priority: card.priority,
+        priority: normalizeTaskPriority(card.priority),
         dueDate: card.dueDate,
         assigneeId: null,
         labels: [],

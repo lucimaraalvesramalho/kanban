@@ -13,7 +13,13 @@ import aiConfig from "./ai-config.js";
 
 // Chave de preferência local e prioridades aceitas pelos cards.
 const THEME_KEY = "meu-kanban-theme-v1";
-const PRIORITIES = ["baixa", "media", "alta"];
+const PRIORITIES = ["n0", "n1", "n2", "n3"];
+
+function normalizePriority(priority) {
+  const legacyPriorities = { alta: "n0", media: "n1", baixa: "n3" };
+  const normalized = typeof priority === "string" ? priority.toLowerCase() : "";
+  return PRIORITIES.includes(normalized) ? normalized : (legacyPriorities[normalized] || "n2");
+}
 
 // Estado da interface e referências usadas pelas telas de autenticação e quadro.
 let state = { columns: [] };
@@ -345,6 +351,7 @@ function renderBoardNavigation() {
   ui.sharedBoards.replaceChildren();
 
   memberships.forEach((membership) => {
+    const boardItem = makeElement("div", "board-item");
     const button = makeElement("button", "board-link", membership.boardName || "Quadro");
     button.type = "button";
     button.dataset.boardId = membership.boardId;
@@ -356,7 +363,19 @@ function renderBoardNavigation() {
       button.append(makeElement("span", "board-role", membership.role === "EDITOR" ? "Editor" : "Leitor"));
     }
     button.addEventListener("click", () => selectBoard(membership));
-    (membership.role === "OWNER" ? ui.ownedBoards : ui.sharedBoards).append(button);
+    boardItem.append(button);
+
+    if (membership.role === "OWNER") {
+      const deleteButton = makeElement("button", "icon-button board-delete-button", "×");
+      deleteButton.type = "button";
+      deleteButton.setAttribute("aria-label", `Excluir quadro ${membership.boardName || "Quadro"}`);
+      deleteButton.title = "Excluir quadro";
+      deleteButton.addEventListener("click", () => deleteBoard(membership));
+      boardItem.append(deleteButton);
+      ui.ownedBoards.append(boardItem);
+    } else {
+      ui.sharedBoards.append(boardItem);
+    }
   });
 }
 
@@ -650,7 +669,8 @@ async function loadBoardList(user) {
 function handleAuthenticatedUser(user) {
   // Decide a interface exibida depois da alteração do estado de autenticação.
   boardSelectionId += 1;
-  if (unsubscribeMembership) {
+  const deletingActiveBoard = activeBoard && activeBoard.boardId === boardId;
+  if (deletingActiveBoard && unsubscribeMembership) {
     unsubscribeMembership();
     unsubscribeMembership = null;
   }
@@ -772,7 +792,7 @@ function matchesFilters(card, searchTerm, selectedPriority) {
   // Testa se um card atende aos filtros digitados pelo usuário.
   const matchesText = !searchTerm ||
     `${card.title} ${card.description}`.toLocaleLowerCase("pt-BR").includes(searchTerm);
-  return matchesText && (selectedPriority === "todas" || card.priority === selectedPriority);
+  return matchesText && (selectedPriority === "todas" || normalizePriority(card.priority) === selectedPriority);
 }
 
 function createCardElement(card, column) {
@@ -797,8 +817,9 @@ function createCardElement(card, column) {
   if (card.description) element.append(makeElement("p", "task-description", card.description));
 
   const meta = makeElement("div", "task-meta");
-  const priorityNames = { baixa: "Baixa", media: "Média", alta: "Alta" };
-  meta.append(makeElement("span", `priority-badge priority-${card.priority}`, priorityNames[card.priority]));
+  const priority = normalizePriority(card.priority);
+  const priorityNames = { n0: "N0", n1: "N1", n2: "N2", n3: "N3" };
+  meta.append(makeElement("span", `priority-badge priority-${priority}`, priorityNames[priority]));
   if (card.dueDate) {
     const dueDate = makeElement("span", "due-date");
     const calendar = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -914,7 +935,7 @@ function openCardDialog(cardId, columnId) {
   document.querySelector("#card-dialog-title").textContent = card ? "Editar card" : "Novo card";
   ui.cardForm.elements.namedItem("title").value = card ? card.title : "";
   ui.cardDescription.value = card ? card.description : "";
-  ui.cardPriority.value = card ? card.priority : "media";
+  ui.cardPriority.value = card ? normalizePriority(card.priority) : "n2";
   ui.cardDueDate.value = card ? card.dueDate : "";
   ui.cardChecklistSection.hidden = !card;
   ui.generateSubtasks.hidden = !card || !canEditTasks();
@@ -1227,11 +1248,11 @@ async function deleteDocumentRefs(firestore, refs) {
   }
 }
 
-async function deleteActiveBoard() {
-  // Exclui o quadro ativo e redireciona a seleção para outro disponível.
-  if (!isOwner() || !activeBoard) return;
-  const boardId = activeBoard.boardId;
-  const boardName = activeBoard.boardName;
+async function deleteBoard(membership) {
+  // Exclui um quadro próprio e redireciona a seleção para outro disponível.
+  if (!membership || membership.role !== "OWNER") return;
+  const boardId = membership.boardId;
+  const boardName = membership.boardName || "Quadro";
   if (!window.confirm(`Excluir o quadro "${boardName}" e todo o seu conteúdo? Essa ação não pode ser desfeita.`)) return;
 
   try {
@@ -1270,19 +1291,28 @@ async function deleteActiveBoard() {
     await finalBatch.commit();
 
     memberships = memberships.filter((member) => member.boardId !== boardId);
-    activeBoard = null;
-    resetAiConversation(null);
-    state = { columns: [] };
+    if (activeBoard && activeBoard.boardId === boardId) {
+      activeBoard = null;
+      resetAiConversation(null);
+      state = { columns: [] };
+    }
     renderBoardNavigation();
-    if (memberships.length) {
+    if (activeBoard && activeBoard.boardId !== boardId) {
+      renderBoard();
+    } else if (memberships.length) {
       await selectBoard(memberships[0]);
     } else {
       await loadBoardList(currentUser);
     }
-    shareDialog.close();
+    if (typeof shareDialog !== "undefined") shareDialog.close();
   } catch (error) {
     showOperationError("Não foi possível excluir o quadro e seus dados.", error);
   }
+}
+
+async function deleteActiveBoard() {
+  if (!isOwner() || !activeBoard) return;
+  await deleteBoard(activeBoard);
 }
 
 function setAuthFeedback(message, isError = false) {
